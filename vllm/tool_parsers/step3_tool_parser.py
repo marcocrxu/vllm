@@ -27,6 +27,7 @@ from vllm.tool_parsers.abstract_tool_parser import (
 from vllm.tool_parsers.utils import (
     coerce_to_schema_type,
     extract_types_from_schema,
+    iter_function_tool_info,
 )
 from vllm.utils import random_uuid
 
@@ -83,9 +84,9 @@ class Step3ToolParser(ToolParser):
         func_name: str,
         params: dict[str, Any],
     ) -> dict[str, Any]:
-        for tool in self.tools or []:
-            if tool.function.name == func_name:
-                schema = tool.function.parameters or {}
+        for tool_name, tool_parameters in iter_function_tool_info(self.tools):
+            if tool_name == func_name:
+                schema = tool_parameters or {}
                 properties = schema.get("properties", {})
                 for key, value in params.items():
                     if not isinstance(value, str):

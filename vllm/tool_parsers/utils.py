@@ -383,6 +383,15 @@ def _extract_tool_info(
         raise TypeError(f"Unsupported tool type: {type(tool)}")
 
 
+def iter_function_tool_info(
+    tools: Sequence[Tool] | None,
+) -> list[tuple[str, dict[str, Any] | None]]:
+    """Return `(name, parameters)` pairs for all callable function tools."""
+    if not tools:
+        return []
+    return [_extract_tool_info(tool) for tool in get_function_tools(tools)]
+
+
 def find_tool_properties(
     tools: list[Tool] | None,
     tool_name: str,

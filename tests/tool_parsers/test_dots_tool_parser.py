@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from unittest.mock import MagicMock
 
 import pytest
+from openai.types.responses import FunctionTool, WebSearchTool
 
 from tests.tool_parsers.utils import get_function_delta
 from vllm.entrypoints.generate.base.protocol import DeltaMessage
@@ -13,6 +14,7 @@ from vllm.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionRequest,
     ChatCompletionToolsParam,
 )
+from vllm.entrypoints.openai.responses.protocol import ResponsesRequest
 from vllm.tool_parsers import ToolParserManager
 from vllm.tool_parsers.dots_tool_parser import DotsToolParser
 
@@ -275,3 +277,50 @@ def test_streaming_emits_complete_json_before_end_marker_without_duplication(
         '{"query": "chairs"}'
     )
     assert messages[-1].tool_calls == calls
+
+
+def test_responses_api_function_tool_non_stream_and_stream(
+    parser: DotsToolParser,
+) -> None:
+    tool = FunctionTool(
+        type="function",
+        name="search",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+        },
+        strict=True,
+    )
+    request = ResponsesRequest(
+        model="test-model",
+        input="find chairs",
+        tools=[WebSearchTool(type="web_search"), tool],
+    )
+    text = (
+        "<dots_function_call>"
+        '<invoke name="search">'
+        '<parameter name="query">chairs</parameter>'
+        '<parameter name="limit">3</parameter>'
+        "</invoke></dots_function_call>"
+    )
+
+    result = parser.extract_tool_calls(text, request)
+    assert result.tools_called
+    assert len(result.tool_calls) == 1
+    assert result.tool_calls[0].function.name == "search"
+    assert json.loads(result.tool_calls[0].function.arguments) == {
+        "query": "chairs",
+        "limit": 3,
+    }
+
+    stream_parser = DotsToolParser(MagicMock(), tools=request.tools)
+    messages = _stream(stream_parser, [text], request)
+    calls = [call for message in messages for call in message.tool_calls]
+    assert [get_function_delta(call).name for call in calls] == ["search"]
+    assert json.loads(get_function_delta(calls[0]).arguments or "") == {
+        "query": "chairs",
+        "limit": 3,
+    }

@@ -26,9 +26,9 @@ from vllm.entrypoints.openai.responses.protocol import ResponsesRequest
 from vllm.logger import init_logger
 from vllm.renderers.chat_utils import make_tool_call_id
 from vllm.tokenizers import TokenizerLike
-from vllm.tool_parsers.abstract_tool_parser import ToolParser
+from vllm.tool_parsers.abstract_tool_parser import Tool, ToolParser
 from vllm.tool_parsers.tool_strict_level import ToolStrictLevel
-from vllm.tool_parsers.utils import partial_tag_overlap
+from vllm.tool_parsers.utils import iter_function_tool_info, partial_tag_overlap
 
 if TYPE_CHECKING:
     from xgrammar import StructuralTag
@@ -1186,14 +1186,15 @@ def build_tool_extractor(
     )
 
 
-def _tools_to_plain(tools) -> list[ToolSchema] | None:
+def _tools_to_plain(tools: Sequence[Tool] | None) -> list[ToolSchema] | None:
     """Convert tool-schema objects into plain dicts for the extractor."""
     if not tools:
         return None
-    return [
-        ToolSchema(name=t.function.name, parameters=t.function.parameters)
-        for t in tools
+    plain = [
+        ToolSchema(name=name, parameters=parameters)
+        for name, parameters in iter_function_tool_info(tools)
     ]
+    return plain or None
 
 
 class HYV4ToolParser(ToolParser):
@@ -1213,7 +1214,7 @@ class HYV4ToolParser(ToolParser):
     supports_required_and_named: bool = False
     structural_tag_model: str = "hy_v4"
 
-    def __init__(self, tokenizer: TokenizerLike, tools=None):
+    def __init__(self, tokenizer: TokenizerLike, tools: Sequence[Tool] | None = None):
         super().__init__(tokenizer, tools)
 
         # Tools are supplied at construction (``tool_parser(tokenizer,
@@ -1296,7 +1297,7 @@ class HYV4ToolParser(ToolParser):
         self.current_tool_id = self._extractor.current_tool_id
 
     @staticmethod
-    def _is_guided(request: ChatCompletionRequest) -> bool:
+    def _is_guided(request: ChatCompletionRequest | ResponsesRequest) -> bool:
         """Whether a structural tag constrains this request's decoding.
 
         `get_structural_tag` only applies to required / named tool choice and
@@ -1318,7 +1319,9 @@ class HYV4ToolParser(ToolParser):
             and structured_outputs.structural_tag is not None
         )
 
-    def _tools(self, request: ChatCompletionRequest) -> list[ToolSchema] | None:
+    def _tools(
+        self, request: ChatCompletionRequest | ResponsesRequest
+    ) -> list[ToolSchema] | None:
         # Prefer the tools passed at construction; fall back to the request.
         if self._plain_tools is not None:
             return self._plain_tools
@@ -1327,7 +1330,7 @@ class HYV4ToolParser(ToolParser):
     def extract_tool_calls(
         self,
         model_output: str,
-        request: ChatCompletionRequest,
+        request: ChatCompletionRequest | ResponsesRequest,
     ) -> ExtractedToolCallInformation:
         result = self._extractor.extract_tool_calls(model_output, self._tools(request))
         self._mirror_state()
@@ -1354,7 +1357,7 @@ class HYV4ToolParser(ToolParser):
         previous_token_ids: Sequence[int],
         current_token_ids: Sequence[int],
         delta_token_ids: Sequence[int],
-        request: ChatCompletionRequest,
+        request: ChatCompletionRequest | ResponsesRequest,
     ) -> DeltaMessage | None:
         delta = self._extractor.extract_tool_calls_streaming(
             previous_text,

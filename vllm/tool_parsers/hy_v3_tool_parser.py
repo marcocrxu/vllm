@@ -17,7 +17,6 @@ from vllm.entrypoints.generate.base.protocol import (
 )
 from vllm.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionRequest,
-    ChatCompletionToolsParam,
 )
 from vllm.logger import init_logger
 from vllm.renderers.chat_utils import make_tool_call_id
@@ -26,7 +25,7 @@ from vllm.tool_parsers.abstract_tool_parser import (
     Tool,
     ToolParser,
 )
-from vllm.tool_parsers.utils import safe_literal_eval
+from vllm.tool_parsers.utils import iter_function_tool_info, safe_literal_eval
 
 logger = init_logger(__name__)
 
@@ -84,16 +83,16 @@ class HYV3ToolParser(ToolParser):
     def _get_arg_schema(
         function_name: str,
         arg_key: str,
-        tools: list[ChatCompletionToolsParam] | None,
+        tools: Sequence[Tool] | None,
     ) -> dict:
         """Look up a specific argument's property schema from the tools list."""
         if tools is None:
             return {}
-        for tool in tools:
-            if tool.function.name == function_name:
-                if tool.function.parameters is None:
+        for name, parameters in iter_function_tool_info(tools):
+            if name == function_name:
+                if parameters is None:
                     return {}
-                properties = tool.function.parameters.get("properties", {})
+                properties = parameters.get("properties", {})
                 if not isinstance(properties, dict):
                     return {}
                 return properties.get(arg_key, {})
@@ -139,7 +138,7 @@ class HYV3ToolParser(ToolParser):
     def _is_only_string_type(
         function_name: str,
         arg_key: str,
-        tools: list[ChatCompletionToolsParam] | None,
+        tools: Sequence[Tool] | None,
     ) -> bool:
         """Return True if the parameter's type set is exactly {"string"}.
 
@@ -211,7 +210,7 @@ class HYV3ToolParser(ToolParser):
         value: str,
         function_name: str,
         arg_key: str,
-        tools: list[ChatCompletionToolsParam] | None,
+        tools: Sequence[Tool] | None,
     ) -> Any:
         """Unified argument value parser with anyOf/oneOf support.
 

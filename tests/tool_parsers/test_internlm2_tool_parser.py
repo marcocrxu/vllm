@@ -5,12 +5,14 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from openai.types.responses import FunctionTool, WebSearchTool
 
 from tests.tool_parsers.common_tests import (
     ToolParserTestConfig,
     ToolParserTests,
 )
 from tests.tool_parsers.utils import run_tool_extraction_streaming
+from vllm.entrypoints.openai.responses.protocol import ResponsesRequest
 from vllm.tokenizers import TokenizerLike
 from vllm.tool_parsers.internlm2_tool_parser import Internlm2ToolParser
 
@@ -197,3 +199,37 @@ def test_streaming_arguments_match_final_arguments(
     streamed = reconstructor.tool_calls[0].function.arguments
     streamed += parser.get_remaining_unstreamed_args()
     assert streamed == '{"location": "Beijing", "days": 3}'
+
+
+def test_extract_tool_calls_supports_responses_function_tool() -> None:
+    tool = FunctionTool(
+        type="function",
+        name="get_weather",
+        parameters={
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+        },
+        strict=True,
+    )
+    request = ResponsesRequest(
+        model="test-model",
+        input="weather in SF",
+        tools=[WebSearchTool(type="web_search"), tool],
+    )
+    tokenizer = MagicMock()
+    tokenizer.get_vocab.return_value = {
+        "<|action_start|>": 92540,
+        "<|plugin|>": 92541,
+        "<|action_end|>": 92542,
+    }
+    parser = Internlm2ToolParser(tokenizer, tools=request.tools)
+    output = (
+        '<|action_start|><|plugin|>{"name": "get_weather", '
+        '"parameters": {"city": "SF"}}<|action_end|>'
+    )
+
+    result = parser.extract_tool_calls(output, request)
+    assert result.tools_called
+    assert len(result.tool_calls) == 1
+    assert result.tool_calls[0].function.name == "get_weather"
+    assert json.loads(result.tool_calls[0].function.arguments) == {"city": "SF"}

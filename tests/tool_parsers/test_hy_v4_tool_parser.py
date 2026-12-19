@@ -5,8 +5,10 @@ import json
 
 import pytest
 import regex as re
+from openai.types.responses import FunctionTool, NamespaceTool, WebSearchTool
 
 from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
+from vllm.entrypoints.openai.responses.protocol import ResponsesRequest
 from vllm.sampling_params import StructuredOutputsParams
 from vllm.tool_parsers.hy_v4_tool_parser import HYV4ToolParser
 from vllm.tool_parsers.structural_tag_registry import get_model_structural_tag
@@ -187,3 +189,96 @@ def test_whitespace_argument_state_resets_between_calls(suffix, chunking):
         suffix,
         chunking,
     )
+
+
+def test_responses_api_tools_non_streaming_and_streaming(suffix):
+    tokenizer = _StubTokenizer(suffix)
+    function_tool = FunctionTool(
+        type="function",
+        name="record",
+        parameters={
+            "type": "object",
+            "properties": {
+                "count": {"type": "integer"},
+                "flag": {"type": "boolean"},
+                "label": {"type": "string"},
+            },
+        },
+        strict=True,
+    )
+    ns_tool = NamespaceTool(
+        type="namespace",
+        name="math",
+        description="Math tools",
+        tools=[
+            {
+                "type": "function",
+                "name": "add",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"x": {"type": "integer"}},
+                },
+            }
+        ],
+    )
+    web_search_tool = WebSearchTool(type="web_search")
+    request = ResponsesRequest(
+        model="test-model",
+        input="record values",
+        tools=[function_tool, ns_tool, web_search_tool],
+    )
+
+    parser = HYV4ToolParser(tokenizer, tools=request.tools)
+    output = (
+        f"<tool_calls{suffix}>"
+        + _tool_call([("count", "7"), ("flag", "true"), ("label", "hi")], suffix)
+        + f"<tool_call{suffix}>math__add"
+        f"<arg_key{suffix}>x</arg_key{suffix}><arg_value{suffix}>42</arg_value{suffix}>"
+        f"</tool_call{suffix}>"
+        f"</tool_calls{suffix}>"
+    )
+
+    non_streaming = parser.extract_tool_calls(output, request)
+    assert non_streaming.tools_called
+    assert [tc.function.name for tc in non_streaming.tool_calls] == [
+        "record",
+        "math__add",
+    ]
+    assert [json.loads(tc.function.arguments) for tc in non_streaming.tool_calls] == [
+        {"count": 7, "flag": True, "label": "hi"},
+        {"x": 42},
+    ]
+
+    # Also verify streaming with fallback to request.tools (tools=None at init).
+    stream_parser = HYV4ToolParser(tokenizer, tools=None)
+    arguments = ["", ""]
+    names = []
+    previous_text = ""
+    previous_ids: list[int] = []
+    for chunk in tokenizer.pieces(output):
+        delta_ids = tokenizer.encode(chunk)
+        current_ids = previous_ids + delta_ids
+        current_text = previous_text + chunk
+        delta = stream_parser.extract_tool_calls_streaming(
+            previous_text,
+            current_text,
+            chunk,
+            previous_ids,
+            current_ids,
+            delta_ids,
+            request,
+        )
+        previous_text, previous_ids = current_text, current_ids
+        if delta is None:
+            continue
+        for tc in delta.tool_calls or []:
+            assert tc.function is not None
+            if tc.function.name is not None:
+                names.append((tc.index, tc.function.name))
+            arguments[tc.index] += tc.function.arguments or ""
+
+    assert names == [(0, "record"), (1, "math__add")]
+    assert [json.loads(args) for args in arguments] == [
+        {"count": 7, "flag": True, "label": "hi"},
+        {"x": 42},
+    ]

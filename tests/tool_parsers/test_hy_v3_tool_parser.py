@@ -7,6 +7,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from openai.types.responses import FunctionTool, WebSearchTool
 
 from vllm.entrypoints.generate.base.protocol import DeltaMessage
 from vllm.entrypoints.openai.chat_completion.protocol import (
@@ -335,3 +336,26 @@ class TestHYV3MalformedProperties:
             "city": "Beijing",
             "date": "2026-03-30",
         }
+
+
+def test_get_arg_schema_and_parse_value_support_responses_tools():
+    tools = [
+        WebSearchTool(type="web_search"),
+        FunctionTool(
+            type="function",
+            name="get_weather",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer"},
+                    "city": {"type": "string"},
+                },
+            },
+            strict=True,
+        ),
+    ]
+    assert HYV3ToolParser._get_arg_schema("get_weather", "days", tools) == {
+        "type": "integer"
+    }
+    assert HYV3ToolParser._parse_value("5", "get_weather", "days", tools) == 5
+    assert HYV3ToolParser._parse_value("5", "get_weather", "city", tools) == "5"

@@ -17,13 +17,16 @@ from vllm.entrypoints.generate.base.protocol import (
 )
 from vllm.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionRequest,
-    ChatCompletionToolsParam,
 )
 from vllm.logger import init_logger
 from vllm.renderers.chat_utils import make_tool_call_id
 from vllm.tokenizers import TokenizerLike
 from vllm.tool_parsers.abstract_tool_parser import Tool, ToolParser
-from vllm.tool_parsers.utils import is_complete_json, partial_tag_overlap
+from vllm.tool_parsers.utils import (
+    is_complete_json,
+    iter_function_tool_info,
+    partial_tag_overlap,
+)
 
 logger = init_logger(__name__)
 
@@ -142,12 +145,11 @@ class DotsToolParser(ToolParser):
     @staticmethod
     def _tool_schema(
         name: str,
-        tools: list[ChatCompletionToolsParam] | None,
+        tools: Sequence[Tool] | None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        for tool in tools or []:
-            if tool.function.name != name:
+        for tool_name, schema in iter_function_tool_info(tools):
+            if tool_name != name:
                 continue
-            schema = tool.function.parameters
             if not isinstance(schema, dict):
                 break
             properties = schema.get("properties", {})
@@ -161,7 +163,7 @@ class DotsToolParser(ToolParser):
     def _parse_xml_invoke(
         self,
         match: re.Match[str],
-        tools: list[ChatCompletionToolsParam] | None,
+        tools: Sequence[Tool] | None,
     ) -> dict[str, Any]:
         name = self._extract_name(match.group("name"))
         properties, defs = self._tool_schema(name, tools)
@@ -182,7 +184,7 @@ class DotsToolParser(ToolParser):
     def _parse_block(
         self,
         content: str,
-        tools: list[ChatCompletionToolsParam] | None,
+        tools: Sequence[Tool] | None,
     ) -> list[dict[str, Any]]:
         content = content.strip()
         if content.startswith("<invoke"):
@@ -198,14 +200,14 @@ class DotsToolParser(ToolParser):
 
     @staticmethod
     def _known_tool_names(
-        tools: list[ChatCompletionToolsParam] | None,
+        tools: Sequence[Tool] | None,
     ) -> set[str]:
-        return {tool.function.name for tool in tools or []}
+        return {name for name, _ in iter_function_tool_info(tools)}
 
     def _validated_call(
         self,
         parsed: dict[str, Any],
-        tools: list[ChatCompletionToolsParam] | None,
+        tools: Sequence[Tool] | None,
     ) -> tuple[str, dict[str, Any]] | None:
         name = parsed.get("name")
         if not isinstance(name, str) or name not in self._known_tool_names(tools):
@@ -281,7 +283,7 @@ class DotsToolParser(ToolParser):
 
     def _stream_complete_json_body(
         self,
-        tools: list[ChatCompletionToolsParam] | None,
+        tools: Sequence[Tool] | None,
         tool_calls: list[DeltaToolCall],
     ) -> None:
         content = self._buffer[len(self.tool_call_start_token) :].strip()

@@ -26,7 +26,11 @@ from vllm.tool_parsers.abstract_tool_parser import (
     Tool,
     ToolParser,
 )
-from vllm.tool_parsers.utils import find_common_prefix, is_complete_json
+from vllm.tool_parsers.utils import (
+    find_common_prefix,
+    find_tool_name,
+    is_complete_json,
+)
 
 logger = init_logger(__name__)
 
@@ -229,7 +233,7 @@ class Internlm2ToolParser(ToolParser):
                 ),
             )
 
-            if not tools or name not in [t.function.name for t in tools]:
+            if not tools or not find_tool_name(tools, name):
                 ExtractedToolCallInformation(
                     tools_called=False, tool_calls=[], content=text
                 )
